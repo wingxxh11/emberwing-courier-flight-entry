@@ -61,7 +61,7 @@ function paintObjectiveBanner(ctx, camera, sortie, objective, plane) {
   ctx.fillStyle = "#ffb703";
   ctx.font = "700 14px system-ui, sans-serif";
   ctx.textAlign = "center";
-  ctx.fillText("EMBERWING COURIER — DAWN SORTIE", camera.width / 2, 115);
+  ctx.fillText("FIRELINE SCOOPER — WATER BOMBER", camera.width / 2, 115);
   ctx.fillStyle = "#ffffff";
   ctx.font = "700 20px system-ui, sans-serif";
   ctx.fillText(`${objective.label} · ${dist} m`, camera.width / 2, 140);
@@ -82,7 +82,7 @@ function paintMissionBoard(ctx, camera, sortie, plane) {
   ctx.fillStyle = "#ffffff";
   ctx.font = "800 17px system-ui, sans-serif";
   ctx.textAlign = "left";
-  ctx.fillText("✉  SORTIE BOARD", x + 16, y + 25);
+  ctx.fillText("🔥  FIRE BOARD", x + 16, y + 25);
   ctx.font = "600 16.5px system-ui, sans-serif";
   missionChecklist(sortie).forEach((item, i) => {
     const rowY = y + 66 + i * 30;
@@ -103,7 +103,7 @@ function paintMissionBoard(ctx, camera, sortie, plane) {
   ctx.font = "600 14.5px system-ui, sans-serif";
   const mins = Math.floor(sortie.elapsed / 60);
   const secs = String(Math.floor(sortie.elapsed % 60)).padStart(2, "0");
-  ctx.fillText(`Wind ${WORLD.wind.fromDeg}° at ${WORLD.wind.knots} kt · ${mins}:${secs} · crates ${sortie.cratesAboard}`, x + 16, y + 186);
+  ctx.fillText(`Wind ${WORLD.wind.fromDeg}° at ${WORLD.wind.knots} kt · ${mins}:${secs} · tanks ${sortie.cratesAboard}`, x + 16, y + 186);
   ctx.restore();
 }
 
@@ -191,7 +191,7 @@ export function paintInstrumentPanel(ctx, camera, plane) {
   ctx.font = "600 14px system-ui, sans-serif";
   ctx.textAlign = "left";
   ctx.fillText("↑↓ pitch · ←→ bank · Shift/Ctrl throttle", 22, cy - 8);
-  ctx.fillText("Space drop crate · F flaps · C camera · P pause", 22, cy + 18);
+  ctx.fillText("Space drop water · F flaps · C camera · P pause", 22, cy + 18);
   ctx.textAlign = "right";
   ctx.fillText(`V/S ${plane.verticalSpeed >= 0 ? "+" : ""}${plane.verticalSpeed.toFixed(1)} m/s`, w - 22, cy - 8);
   ctx.fillText(plane.flaps ? "FLAPS DOWN" : "flaps up", w - 22, cy + 18);

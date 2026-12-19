@@ -1,5 +1,5 @@
-// Emberwing Courier: one dawn sortie over the Lumen Canyon. Thread three
-// sky-rings, climb in a thermal to save fuel, drop cargo on two village
+// Fireline Scooper: one fire sortie over the Burning Pine Ridge. Skim
+// three scoop gates, climb the smoke column to save fuel, drop water on two
 // pads against the west wind, and land on runway 36 before the tank or
 // the airframe gives out. Keyboard and mouse, chase or cockpit camera.
 import { WORLD, buildScenery, terrainHeightAt } from "./world.js";
@@ -53,14 +53,14 @@ function restartSortie() {
   crates = [];
   mode = "flying";
   audio.start();
-  status.textContent = "Sortie restarted. Thread the three sky-rings.";
+  status.textContent = "Fire sortie restarted. Skim the three scoop gates.";
 }
 
 const readControls = makeInput(canvas, {
   dropCargo() {
     if (mode !== "flying" || sortie.cratesAboard <= 0) return;
     if (sortie.phase !== "cargo") {
-      sortie.message = "Hold the crates until the cargo pads";
+      sortie.message = "Hold the water until the fire lines";
       sortie.messageUntil = sortie.elapsed + 4;
       return;
     }
@@ -150,7 +150,7 @@ function endSortie(crashed) {
 }
 
 // A windsock by the strip and flags on the village green show the west
-// wind the cargo drift obeys, so the drift is readable before a drop.
+// wind the water drift obeys, so the drift is readable before a drop.
 function paintWindSock(camera) {
   const spots = [
     { x: 90, z: 5150 },
@@ -174,35 +174,27 @@ function paintWindSock(camera) {
   }
 }
 
+// The water drop: a widening blue cascade of droplets falling from the
+// belly tank toward the fire line, drifting with the west wind.
 function paintFallingCrates(camera) {
-  for (const crate of crates) {
-    const p = project(camera, plane, crate.x, crate.y, crate.z);
+  for (const drop of crates) {
+    const p = project(camera, plane, drop.x, drop.y, drop.z);
     if (!p) continue;
-    const s = Math.max(5, 15 * p.scale);
-    ctx.save();
-    ctx.translate(p.x, p.y);
-    ctx.rotate(crate.spin);
-    ctx.fillStyle = "#a9743f";
-    ctx.fillRect(-s / 2, -s / 2, s, s);
-    ctx.strokeStyle = "#6e4a26";
-    ctx.lineWidth = Math.max(1, s * 0.09);
-    ctx.strokeRect(-s / 2, -s / 2, s, s);
+    const s = Math.min(36, Math.max(9, 34 * p.scale));
+    for (let i = 0; i < 42; i++) {
+      const a = (i * 2.399) % (Math.PI * 2);
+      const r = ((i * 37) % 10) / 10;
+      const dx = Math.cos(a) * r * s * 1.5 + r * s * 0.5;
+      const dy = Math.sin(a) * r * s * 0.55 + r * s * 1.1;
+      ctx.fillStyle = i % 3 ? "rgba(84,178,224,0.85)" : "rgba(190,232,250,0.9)";
+      ctx.beginPath();
+      ctx.ellipse(p.x + dx, p.y + dy, Math.max(1, s * 0.07), Math.max(2.4, s * 0.26), 0.35, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = "rgba(46,134,171,0.55)";
     ctx.beginPath();
-    ctx.moveTo(-s / 2, -s / 2); ctx.lineTo(s / 2, s / 2);
-    ctx.moveTo(s / 2, -s / 2); ctx.lineTo(-s / 2, s / 2);
-    ctx.stroke();
-    ctx.restore();
-    // Parachute canopy so the drop reads from the cockpit.
-    ctx.fillStyle = "#e4572e";
-    ctx.beginPath();
-    ctx.ellipse(p.x, p.y - s * 1.15, s * 0.95, s * 0.42, 0, Math.PI, Math.PI * 2);
+    ctx.ellipse(p.x + s * 0.3, p.y + s * 0.7, s * 1.25, s * 0.5, 0.2, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = "rgba(74,56,38,0.8)";
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.moveTo(p.x - s * 0.9, p.y - s * 1.1); ctx.lineTo(p.x - s * 0.4, p.y - s * 0.4);
-    ctx.moveTo(p.x + s * 0.9, p.y - s * 1.1); ctx.lineTo(p.x + s * 0.4, p.y - s * 0.4);
-    ctx.stroke();
   }
 }
 
@@ -219,14 +211,14 @@ function paintMenu(camera) {
   ctx.fillStyle = "#b3401f";
   ctx.textAlign = "center";
   ctx.font = "900 58px Georgia, serif";
-  ctx.fillText("EMBERWING COURIER", camera.width / 2, y + 82);
+  ctx.fillText("FIRELINE SCOOPER", camera.width / 2, y + 82);
   ctx.fillStyle = "#3c3226";
   ctx.font = "600 21px system-ui, sans-serif";
   ctx.fillText("One dawn sortie over the Lumen Canyon", camera.width / 2, y + 120);
   ctx.font = "500 19.5px system-ui, sans-serif";
   const lines = [
-    "Thread three sky-rings over the river, then circle in a thermal",
-    "to 900 m and save your fuel. Drop two cargo crates on the village",
+    "Skim three scoop gates over the river, then circle in the smoke",
+    "column to 900 m and save fuel. Drop two tanks of water on the fire",
     "pads — the west wind will carry them — and land on runway 36,",
     "slow and gentle, before the tank or the airframe gives out.",
     "",
@@ -254,7 +246,7 @@ function paintEnded(camera) {
   roundRect(ctx, x, y, panelW, 330, 22);
   ctx.fill();
   ctx.textAlign = "center";
-  ctx.fillStyle = sortie.grade === "Sortie lost" ? "#b3241f" : "#b3401f";
+  ctx.fillStyle = sortie.grade === "Scooper lost" ? "#b3241f" : "#b3401f";
   ctx.font = "900 46px Georgia, serif";
   ctx.fillText(sortie.grade.toUpperCase(), camera.width / 2, y + 76);
   ctx.fillStyle = "#3c3226";
@@ -262,9 +254,9 @@ function paintEnded(camera) {
   const mins = Math.floor(sortie.elapsed / 60);
   const secs = String(Math.floor(sortie.elapsed % 60)).padStart(2, "0");
   const lines = [
-    `Score ${sortie.score} · rings ${sortie.ringsThreaded}/3 · cargo ${sortie.cratesDelivered}/2`,
+    `Score ${sortie.score} · scoop gates ${sortie.ringsThreaded}/3 · fires doused ${sortie.cratesDelivered}/2`,
     `Fuel left ${Math.round(plane.fuel)}% · airframe ${100 - Math.round(plane.damage)}% · ${mins}:${secs}`,
-    sortie.grade === "Sortie lost"
+    sortie.grade === "Scooper lost"
       ? "The canyon keeps the mail this time. Fly her gentler."
       : "The village has its mail. The valley is yours, courier.",
   ];
@@ -274,7 +266,7 @@ function paintEnded(camera) {
   ctx.fill();
   ctx.fillStyle = "#ffffff";
   ctx.font = "800 21px system-ui, sans-serif";
-  ctx.fillText("↻  FLY THE SORTIE AGAIN", camera.width / 2, y + 282);
+  ctx.fillText("↻  FLY THE FIRE SORTIE AGAIN", camera.width / 2, y + 282);
   ctx.restore();
 }
 

@@ -1,7 +1,7 @@
-// The Emberwing herself: a cream-and-ember courier monoplane drawn from the
+// The Scooper herself: a cream-and-red water bomber drawn from the
 // chase camera, dead centre and facing into the valley in every frame.
 // Banking rolls her, the propeller blurs with throttle, nav lights blink,
-// flaps droop, cargo crates hang under the belly until they are dropped,
+// flaps droop, the belly tank hangs full until the water is dropped,
 // and damage shows as smoke so a rough sortie reads on the aircraft.
 
 export function paintAircraft(ctx, camera, plane, time, cratesAboard) {
@@ -252,21 +252,28 @@ function paintNavLights(ctx, size, time) {
   }
 }
 
-function paintBellyCrates(ctx, size, cratesAboard) {
-  for (let i = 0; i < cratesAboard; i++) {
-    const x = (i - (cratesAboard - 1) / 2) * size * 0.17;
-    ctx.fillStyle = "#a9743f";
-    ctx.fillRect(x - size * 0.07, size * 0.3, size * 0.14, size * 0.13);
-    ctx.strokeStyle = "#6e4a26";
-    ctx.lineWidth = Math.max(1.2, size * 0.009);
-    ctx.strokeRect(x - size * 0.07, size * 0.3, size * 0.14, size * 0.13);
-    ctx.beginPath();
-    ctx.moveTo(x - size * 0.07, size * 0.3); ctx.lineTo(x + size * 0.07, size * 0.43);
-    ctx.moveTo(x + size * 0.07, size * 0.3); ctx.lineTo(x - size * 0.07, size * 0.43);
-    ctx.stroke();
-    ctx.fillStyle = "#f6f1e7";
-    ctx.fillRect(x - size * 0.035, size * 0.345, size * 0.07, size * 0.045);
-  }
+function paintBellyCrates(ctx, size, tanksAboard) {
+  // The belly water tank: one wide blue capsule slung under the fuselage
+  // with a pale level stripe and scoop probes, full until the drop.
+  if (tanksAboard <= 0) return;
+  const w = size * (0.1 + tanksAboard * 0.035);
+  ctx.fillStyle = "#2e86ab";
+  ctx.beginPath();
+  ctx.ellipse(0, size * 0.38, w, size * 0.062, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#8fd8e8";
+  ctx.beginPath();
+  ctx.ellipse(0, size * 0.355, w * 0.82, size * 0.028, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = "#1d5a75";
+  ctx.lineWidth = Math.max(1.2, size * 0.009);
+  ctx.beginPath();
+  ctx.ellipse(0, size * 0.38, w, size * 0.062, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.fillStyle = "#f6f1e7";
+  ctx.font = `800 ${Math.round(size * 0.045)}px system-ui, sans-serif`;
+  ctx.textAlign = "center";
+  ctx.fillText("6000 L", 0, size * 0.405);
 }
 
 function paintDamageSmoke(ctx, size, plane, time) {

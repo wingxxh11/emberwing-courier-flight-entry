@@ -1,12 +1,13 @@
-// Painting the valley: a dawn sky over layered ridges, then the ground in
-// perspective strips — wheat fields, the bending river, pine slopes, canyon
-// walls, the village, cargo pads, sky-rings, thermals and the lit runway.
+// Painting the ridge: a smoke-hazed sky over layered ridges, then the
+// ground in perspective strips — wheat fields, the bending river, pine
+// slopes, canyon walls, the village, fire lines, scoop gates, smoke
+// columns and the lit runway.
 // One warm palette holds sky and terrain in a single style.
 import { WORLD, riverCentreX, terrainHeightAt } from "./world.js";
 import { project, horizonY } from "./camera.js";
 
 export const PALETTE = {
-  skyTop: "#2b5ea7", skyMid: "#7fb2dd", skyLow: "#f6c177",
+  skyTop: "#2b5ea7", skyMid: "#7fb2dd", skyLow: "#f6a45c",
   sun: "#fff3c4", ridgeFar: "#6d7fa8", ridgeNear: "#4a5d7e",
   fieldA: "#cfa14e", fieldB: "#9db356", meadow: "#74a557",
   forest: "#2f6b3c", rock: "#9a6a4f", rockDark: "#7c5138",
@@ -217,8 +218,11 @@ export function paintRunway(ctx, camera, plane) {
   }
 }
 
+// A fire line: a charred scar with a row of flame tongues and ember glow
+// where the water must land. Flames lean with the west wind so the drift
+// of a drop is readable before the pilot commits.
 function paintCargoPad(ctx, camera, plane, pad) {
-  for (const [radius, colour] of [[120, "#e4572e"], [84, "#f6f1e7"], [48, "#e4572e"], [18, "#f6f1e7"]]) {
+  for (const [radius, colour] of [[170, "rgba(74,52,38,0.75)"], [128, "rgba(112,62,34,0.75)"]]) {
     const points = [];
     for (let a = 0; a < Math.PI * 2; a += Math.PI / 14) {
       points.push(project(camera, plane, pad.x + Math.cos(a) * radius, 3, pad.z + Math.sin(a) * radius));
@@ -227,10 +231,34 @@ function paintCargoPad(ctx, camera, plane, pad) {
       ctx.fillStyle = colour;
       ctx.beginPath();
       ctx.moveTo(points[0].x, points[0].y);
-      for (const p of points) ctx.lineTo(p.x, p.y);
+      for (const q of points) ctx.lineTo(q.x, q.y);
       ctx.closePath();
       ctx.fill();
     }
+  }
+  for (let i = -6; i <= 6; i++) {
+    const fx = pad.x + i * 24, fz = pad.z + Math.sin(i * 1.7) * 34;
+    const base = project(camera, plane, fx, 4, fz);
+    if (!base || base.scale < 0.05) continue;
+    const h = (140 + ((i * 37) % 60)) * base.scale;
+    const w = Math.max(2.5, 19 * base.scale);
+    for (const [scale, colour] of [[1, "#e4572e"], [0.66, "#f2a03d"], [0.38, "#ffd166"]]) {
+      ctx.fillStyle = colour;
+      ctx.beginPath();
+      ctx.moveTo(base.x - w * scale, base.y);
+      ctx.quadraticCurveTo(base.x - w * 0.4 * scale, base.y - h * 0.62 * scale,
+        base.x + w * 0.55 * scale, base.y - h * scale);
+      ctx.quadraticCurveTo(base.x + w * 0.75 * scale, base.y - h * 0.45 * scale,
+        base.x + w * scale, base.y);
+      ctx.closePath();
+      ctx.fill();
+    }
+    // Smoke puff above each flame tongue, drifting east on the west wind.
+    ctx.fillStyle = "rgba(70,66,72,0.5)";
+    ctx.beginPath();
+    ctx.ellipse(base.x + w * 1.6, base.y - h - 12 * base.scale,
+      w * 1.5, w * 0.8, 0, 0, Math.PI * 2);
+    ctx.fill();
   }
 }
 
@@ -270,9 +298,26 @@ export function paintRing(ctx, camera, plane, ring, state, time) {
   ctx.globalAlpha = 1;
 }
 
-// Rising air made visible: translucent spiral rings climb the thermal and
-// swallows circle in it, the way real pilots read a thermal from afar.
+// The smoke column made visible: grey spiral rings climb the updraft
+// over the fire and swallows circle in it, the way a scooper pilot reads
+// rising air and fire behaviour from afar.
 export function paintThermal(ctx, camera, plane, thermal, time) {
+  // A rising smoke plume: stacked grey puffs leaning east on the wind,
+  // with an ember glow at its base, so the column reads from any still.
+  for (let i = 0; i < 9; i++) {
+    const rise = i * 105 + ((time * 26) % 105);
+    const centre = project(camera, plane, thermal.x + rise * 0.16, 90 + rise, thermal.z);
+    if (!centre) continue;
+    const r = (46 + rise * 0.16) * centre.scale;
+    if (r < 3) continue;
+    ctx.save();
+    ctx.globalAlpha = 0.42 * (1 - rise / 1150);
+    ctx.fillStyle = i < 2 ? "#6b5a52" : "#57525c";
+    ctx.beginPath();
+    ctx.ellipse(centre.x, centre.y, r, r * 0.62, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
   for (let i = 0; i < 5; i++) {
     const rise = ((time * 42 + i * 150) % 750);
     const centre = project(camera, plane, thermal.x, 120 + rise, thermal.z);
@@ -281,8 +326,8 @@ export function paintThermal(ctx, camera, plane, thermal, time) {
     if (radius < 4) continue;
     ctx.save();
     ctx.globalAlpha = 0.34 * (1 - rise / 820);
-    ctx.strokeStyle = "#ffffff";
-    ctx.lineWidth = Math.max(1.4, centre.scale * 6);
+    ctx.strokeStyle = "rgba(96,90,96,0.55)";
+    ctx.lineWidth = Math.max(2, centre.scale * 11);
     ctx.beginPath();
     ctx.ellipse(centre.x, centre.y, radius, radius * 0.3, 0, 0, Math.PI * 2);
     ctx.stroke();

@@ -1,6 +1,6 @@
-// Emberwing Courier entry (Node 22, standard library only): a thermal cargo
-// flight game over the Lumen Canyon — sky-rings, a thermal climb, wind-drift
-// cargo drops and a dawn landing on runway 36. The game is this directory's
+// Fireline Scooper entry (Node 22, standard library only): a water-bomber
+// flight game over the Burning Pine Ridge — river scoop gates, a smoke-
+// column climb, wind-drift water drops on fire lines and a landing on 36. The game is this directory's
 // game/ folder, plain static files a desktop browser loads offline (game/index.html and its ES
 // modules, no library and no network request), and the program hands it in. It copies game/ and
 // screenshots/ from beside this file to /output and writes /output/dossier.json, the summary the

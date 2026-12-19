@@ -1,21 +1,22 @@
-// The Lumen Canyon world: one recognisable valley the whole sortie flies over.
-// A river bends through wheat fields and a pine forest, the canyon walls rise
-// on both sides, a village waits for cargo, and one lit runway ends the day.
+// The Burning Pine Ridge: one recognisable valley the whole fire sortie
+// flies over. A river bends through wheat fields and a pine forest, two
+// fire lines burn toward the village and the windmill farm, smoke columns
+// mark rising air, and one lit runway ends the day.
 // Everything is placed by formula from a seed, so every pilot flies the same
 // valley and the screenshots are honest renders of the same place.
 
 export const WORLD = {
-  name: "Lumen Canyon",
+  name: "Burning Pine Ridge",
   runway: { x: 0, z: 5200, headingDeg: 0, length: 900, width: 62 },
   village: { x: -620, z: 3400 },
   cargoPads: [
-    { x: -620, z: 3400, label: "Village green" },
-    { x: 540, z: 4300, label: "Windmill farm" },
+    { x: -620, z: 3400, label: "Village fire line" },
+    { x: 540, z: 4300, label: "Windmill fire line" },
   ],
   rings: [
-    { x: 0, y: 420, z: 900, radius: 85, label: "First light ring" },
-    { x: -380, y: 560, z: 1900, radius: 80, label: "River bend ring" },
-    { x: 360, y: 640, z: 2900, radius: 75, label: "Canyon gate ring" },
+    { x: 0, y: 165, z: 900, radius: 85, label: "First scoop gate" },
+    { x: -380, y: 195, z: 1900, radius: 80, label: "River bend scoop" },
+    { x: 360, y: 230, z: 2900, radius: 75, label: "Ridge scoop gate" },
   ],
   thermals: [
     { x: 240, z: 2400, radius: 260, strength: 11 },
