@@ -1,25 +1,26 @@
-# fireline-scooper-flight-entry
+# winchline-rescue-flight-entry
 
 [![make.fun · best-flight-game-20261219-1200](https://make.fun/badge/best-flight-game-20261219-1200.svg)](https://make.fun/bounty/best-flight-game-20261219-1200?utm_source=github&utm_medium=readme&utm_campaign=best-flight-game-20261219-1200)
 [![rank](https://make.fun/badge/best-flight-game-20261219-1200/wingxxh11/emberwing-courier-flight-entry/rank.svg)](https://make.fun/bounty/best-flight-game-20261219-1200/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-flight-game-20261219-1200)
 [![reward](https://make.fun/badge/best-flight-game-20261219-1200/wingxxh11/emberwing-courier-flight-entry/reward.svg)](https://make.fun/bounty/best-flight-game-20261219-1200?utm_source=github&utm_medium=readme&utm_campaign=best-flight-game-20261219-1200)
 
-**Fireline Scooper** — one water-bomber sortie over the Burning Pine
-Ridge. Skim three scoop gates over the river to fill the 6,000-litre
-tank, circle in the smoke column to 900 m and save your fuel, drop two
-tanks of water on the village and windmill fire lines against the west
-wind, then land on runway 36 slow and gentle before the tank, the fuel
-or the airframe gives out. Throttle, pitch and bank trade speed for
-height; below stall speed the nose drops until the wing flies again.
-Flames lean with the wind, smoke columns mark rising air, and the fire
-board tracks scoop gates, smoke climb and fires doused.
+**Winchline Rescue** — a helicopter hoist sortie over a cliff, a river
+gorge and a rescue ship's deck. Hover physics, not fixed-wing flight:
+collective trades lift against gravity, cyclic tilts the disc, ground
+effect cushions the last metres and translational lift rewards speed.
+The winch load is a true pendulum on a variable-length cable, so every
+hoist is a swing-damping problem in gusting wind. Winch the first
+survivor off the cliff ledge, carry the stretcher east and lower it to
+the deck, drop into the gorge for the second survivor, deliver again,
+then land the helicopter itself on the moving deck before fuel or hull
+gives out. The sortie board tracks legs, cable, sway, wind and score.
 
 ## Controls
 
-- Arrow keys pitch and bank; drag the mouse to steer
-- Shift / Control work the throttle
-- Space drops the water tank, F toggles flaps
-- C swaps chase and cockpit cameras, P pauses, M mutes, R restarts
+- Arrow keys work cyclic and collective; drag the mouse to steer
+- W / S reel the winch cable in and out
+- Space hooks or releases the stretcher, A / D pedal-turn
+- C swaps camera zoom, P pauses, M mutes, R restarts
 
 ## Run it
 

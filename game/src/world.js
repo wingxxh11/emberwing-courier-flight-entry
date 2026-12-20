@@ -1,100 +1,110 @@
-// The Burning Pine Ridge: one recognisable valley the whole fire sortie
-// flies over. A river bends through wheat fields and a pine forest, two
-// fire lines burn toward the village and the windmill farm, smoke columns
-// mark rising air, and one lit runway ends the day.
-// Everything is placed by formula from a seed, so every pilot flies the same
-// valley and the screenshots are honest renders of the same place.
+// Winchline Rescue world: a seeded coastal strip the helicopter works over.
+// West to east: a pine headland with a cliff ledge, a river gorge, open
+// downs, then the sea where the rescue ship rides at anchor with a lit deck.
+// Everything is a pure function of x (plus the mission clock), so a shot
+// preset renders byte-identical frames on every run.
 
 export const WORLD = {
-  name: "Burning Pine Ridge",
-  runway: { x: 0, z: 5200, headingDeg: 0, length: 900, width: 62 },
-  village: { x: -620, z: 3400 },
-  cargoPads: [
-    { x: -620, z: 3400, label: "Village fire line" },
-    { x: 540, z: 4300, label: "Windmill fire line" },
-  ],
-  rings: [
-    { x: 0, y: 165, z: 900, radius: 85, label: "First scoop gate" },
-    { x: -380, y: 195, z: 1900, radius: 80, label: "River bend scoop" },
-    { x: 360, y: 230, z: 2900, radius: 75, label: "Ridge scoop gate" },
-  ],
-  thermals: [
-    { x: 240, z: 2400, radius: 260, strength: 11 },
-    { x: -300, z: 3800, radius: 240, strength: 8 },
-  ],
-  wind: { fromDeg: 250, knots: 14 },
+  minX: -260,
+  maxX: 2620,
+  seaX: 1760,          // shoreline: terrain falls to sea level here
+  cliffLedge: { x: 470, y: 196 },
+  gorgeRock: { x: 1080, y: 64 },
+  ship: { x: 2160, deckY: 34, deckHalf: 95 },
+  pad: { x: 150, y: 238 }, // shore helipad the sortie starts from
 };
 
-export function riverCentreX(z) {
-  const bend = Math.sin(z * 0.00055) * 520 + Math.sin(z * 0.0017 + 1.3) * 130;
-  // Past the village the river swings east, clear of the runway strip.
-  const swing = Math.max(0, Math.min(1, (z - 4400) / 700));
-  return bend * (1 - swing) + 720 * swing;
+// Deterministic hash noise: same ridge, pines and whitecaps every load.
+export function hash(n) {
+  let h = Math.sin(n * 127.1 + 311.7) * 43758.5453;
+  return h - Math.floor(h);
 }
 
-export function terrainHeightAt(x, z) {
-  const canyon = Math.max(0, Math.abs(x) - 1050) * 0.42;
-  const hills = Math.max(0, Math.sin(x * 0.0011 + 2.0) * Math.cos(z * 0.0007)) * 90;
-  const far = z > 6400 ? (z - 6400) * 0.18 : 0;
-  const runwayFlat = Math.abs(x - WORLD.runway.x) < 260 && z > 4600 && z < 6100;
-  return runwayFlat ? 0 : Math.min(620, canyon + hills + far);
+function smooth(a, b, x) {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
 }
 
-export function seededRandom(seed) {
-  let state = seed >>> 0 || 1;
-  return () => {
-    state = (state * 1664525 + 1013904223) >>> 0;
-    return state / 4294967296;
-  };
+// Ground height in metres. Hand-shaped: pad plateau, cliff face dropping to
+// the ledge, gorge cut, rolling downs, beach, sea floor.
+export function groundY(x) {
+  let y = 238;                                            // pad plateau
+  y -= 42 * smooth(300, 440, x);                          // shoulder to cliff top
+  y -= 128 * smooth(520, 640, x);                         // cliff face to shore scrub
+  y += 26 * Math.sin(x * 0.004 + 1.2) * smooth(640, 900, x);
+  y -= 74 * Math.exp(-((x - 1080) ** 2) / (2 * 95 ** 2)); // river gorge
+  y += 54 * smooth(1260, 1500, x);                        // downs rising east
+  y -= 96 * smooth(1560, WORLD.seaX, x);                  // fall to the beach
+  y -= 30 * smooth(WORLD.seaX, WORLD.seaX + 160, x);      // under the sea
+  return y;
 }
 
-// Scenery is generated once from the seed: pines on the slopes, houses and a
-// windmill in the village, balloons drifting over the fields, birds that mark
-// the thermals so a pilot can read rising air from the cockpit.
-export function buildScenery(seed = 7) {
-  const rand = seededRandom(seed);
-  const trees = [];
-  for (let i = 0; i < 420; i++) {
-    const z = rand() * 6800 - 300;
-    const side = rand() < 0.5 ? -1 : 1;
-    const x = side * (330 + rand() * 1250) + (rand() - 0.5) * 160;
-    if (Math.abs(x - riverCentreX(z)) < 90) continue;
-    trees.push({ x, z, scale: 0.7 + rand() * 0.9, hue: rand() });
+export function isSea(x) {
+  return x > WORLD.seaX + 30;
+}
+
+// Four light states, one per mission leg. One accent colour throughout:
+// rescue orange. Everything else stays in the blue-grey family so the
+// helicopter and the stretcher read first at thumbnail size.
+export const PALETTES = {
+  dawn:  { skyTop: '#2c4a73', skyMid: '#7fa3c4', skyLow: '#f2c48d', sun: '#ffd9a0',
+           far: '#4a6484', mid: '#33506e', near: '#1d3448', sea: '#2e5f7a',
+           foam: '#cfe6ef', cloud: 'rgba(240,246,252,0.85)', board: '#101d2c' },
+  noon:  { skyTop: '#3a7bd5', skyMid: '#8fc3ec', skyLow: '#e8f4fb', sun: '#fff3c4',
+           far: '#6d93b4', mid: '#44698a', near: '#27455e', sea: '#2f7ea6',
+           foam: '#eaf7fc', cloud: 'rgba(255,255,255,0.92)', board: '#0e1c2c' },
+  gold:  { skyTop: '#3d4a7a', skyMid: '#c97e5a', skyLow: '#ffc98a', sun: '#ffdf9e',
+           far: '#5d5a7d', mid: '#3f4468', near: '#232c48', sea: '#3a5f7d',
+           foam: '#f6ddba', cloud: 'rgba(252,226,196,0.85)', board: '#141c30' },
+  dusk:  { skyTop: '#141f38', skyMid: '#33456b', skyLow: '#7d6a8a', sun: '#e8b4a0',
+           far: '#2c3c5c', mid: '#1e2c46', near: '#121e30', sea: '#1d3d57',
+           foam: '#9fc2d4', cloud: 'rgba(150,168,198,0.55)', board: '#0b1524' },
+};
+
+export const ACCENT = '#ff7a1a';
+export const ACCENT_DARK = '#c65300';
+
+// Pine silhouettes anchored to the terrain: [x, height, lean] triplets.
+export function pines(x0, x1) {
+  const out = [];
+  for (let x = Math.floor(x0 / 17) * 17; x < x1; x += 17) {
+    const r = hash(x * 0.37);
+    if (r < 0.16 || isSea(x)) continue;
+    const y = groundY(x);
+    if (y < 26) continue;                       // no pines on the beach
+    if (Math.abs(x - WORLD.pad.x) < 90) continue;
+    out.push([x + r * 14, 15 + hash(x * 1.7) * 17, (hash(x * 2.9) - 0.5) * 0.16]);
   }
-  const houses = [];
-  for (let i = 0; i < 26; i++) {
-    houses.push({
-      x: WORLD.village.x + (rand() - 0.5) * 460,
-      z: WORLD.village.z + (rand() - 0.5) * 420,
-      w: 26 + rand() * 22,
-      roof: ["#b3543f", "#8c4a56", "#c97b4a", "#7a5c8f"][i % 4],
-      lit: rand() < 0.7,
-    });
-  }
-  const balloons = [
-    { x: -900, y: 780, z: 2600, colour: "#e4572e" },
-    { x: 980, y: 860, z: 4200, colour: "#2e86ab" },
-    { x: 700, y: 720, z: 1300, colour: "#f2b134" },
-  ];
-  const clouds = [];
-  for (let i = 0; i < 46; i++) {
-    clouds.push({
-      x: (rand() - 0.5) * 5200,
-      y: 1180 + rand() * 620,
-      z: rand() * 7200 - 400,
-      scale: 0.55 + rand() * 1.05,
-    });
-  }
-  return { trees, houses, balloons, clouds };
+  return out;
 }
 
-export function distanceToRunway(plane) {
-  const dx = plane.x - WORLD.runway.x;
-  const dz = plane.z - (WORLD.runway.z + WORLD.runway.length / 2);
-  return Math.hypot(dx, dz);
+// Whitecap sparkle positions on the sea surface for a given clock tick.
+export function whitecaps(x0, x1, t) {
+  const out = [];
+  for (let x = Math.floor(x0 / 34) * 34; x < x1; x += 34) {
+    if (!isSea(x)) continue;
+    const r = hash(x * 0.91 + Math.floor(t * 1.6));
+    if (r < 0.45) continue;
+    out.push([x + r * 22, 3 + hash(x * 3.1) * 7, 8 + r * 16]);
+  }
+  return out;
 }
 
-export function compassName(headingDeg) {
-  const names = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
-  return names[Math.round(((headingDeg % 360) + 360) % 360 / 45) % 8];
+// Cloud banks: slow parallax ellipses, seeded by index.
+export function clouds(camX, t) {
+  const out = [];
+  for (let i = 0; i < 14; i++) {
+    const base = i * 340 + hash(i * 7.3) * 180;
+    const x = ((base - camX * 0.32 + t * 2.2) % 2100 + 2100) % 2100 - 160;
+    out.push([x, 30 + hash(i * 3.7) * 110, 56 + hash(i * 5.1) * 78]);
+  }
+  return out;
+}
+
+// Wind over the strip: a steady west flow plus gust cells that travel east.
+// The gorge funnels it; the ship's deck feels the full sea breeze.
+export function windAt(x, t) {
+  const gust = 3.4 * Math.sin(t * 0.55 + x * 0.004) + 2.1 * Math.sin(t * 1.31 - x * 0.009);
+  const funnel = 1 + 0.9 * Math.exp(-((x - 1080) ** 2) / (2 * 130 ** 2));
+  return (4.5 + gust) * funnel;
 }

@@ -1,365 +1,392 @@
-// Fireline Scooper: one fire sortie over the Burning Pine Ridge. Skim
-// three scoop gates, climb the smoke column to save fuel, drop water on two
-// pads against the west wind, and land on runway 36 before the tank or
-// the airframe gives out. Keyboard and mouse, chase or cockpit camera.
-import { WORLD, buildScenery, terrainHeightAt } from "./world.js";
-import { newPlane, stepFlight, stepCargo, judgeLanding } from "./flight-model.js";
-import {
-  newSortie, currentObjective, checkRingCrossing, checkThermalClimb,
-  scoreCargoDrop, finishSortie,
-} from "./missions.js";
-import { makeCamera, project } from "./camera.js";
-import { paintSky, paintGround, paintRing, paintThermal, paintScenery } from "./terrain.js";
-import { paintAircraft, paintCockpitFrame } from "./aircraft-art.js";
-import { paintHud, roundRect } from "./hud-instruments.js";
-import { makeInput } from "./input.js";
-import { makeAudio } from "./audio.js";
-import { applyShot } from "./shots.js";
+// Winchline Rescue: a helicopter hoist sortie in four legs.
+// 1. Hover over the cliff ledge and winch the first survivor up.
+// 2. Carry the stretcher east on the cable and lower it to the ship's deck.
+// 3. Drop into the river gorge and hoist the second survivor off the rock.
+// 4. Deliver again, then put the helicopter itself down on the deck.
+// Hover physics, pendulum load, gusting wind, fuel and hull: the verb is
+// holding still in moving air while the cable does the travelling.
 
-const canvas = document.getElementById("game");
-const ctx = canvas.getContext("2d");
-const status = document.getElementById("status");
-const scenery = buildScenery(7);
-const audio = makeAudio();
+import { WORLD, PALETTES, groundY, windAt } from './world.js';
+import { newHeli, stepHeli, hookPos, surfaceY, clamp } from './heli.js';
+import { drawSky, drawCoast, drawShip, drawHeli, drawCable, drawStretcher, drawFigure } from './art.js';
+import { drawBoard, drawTargetTag } from './hud.js';
+import { RescueAudio } from './audio.js';
 
-let plane = newPlane();
-let sortie = newSortie();
-let crates = [];
-let mode = "menu"; // menu | flying | paused | ended
-let cameraView = "chase";
-let time = 0;
-let lastStamp = performance.now();
-let stallHornAt = 0;
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const statusEl = document.getElementById('status');
+const audio = new RescueAudio();
 
-const params = new URLSearchParams(location.search);
-const shot = params.get("shot");
-if (shot) {
-  applyShot(shot, plane, sortie, crates);
-  mode = "flying";
-  time = 2.35;
+const BOARD_W = 400;
+const LEG_DEFS = [
+  { label: 'Hoist — cliff ledge', palette: 'dawn' },
+  { label: 'Carry east to the deck', palette: 'noon' },
+  { label: 'Hoist — gorge rock', palette: 'gold' },
+  { label: 'Deliver, land on deck', palette: 'dusk' },
+];
+
+const game = {
+  t: 0,
+  leg: 0,
+  score: 0,
+  message: 'Lift off the pad — cliff ledge is east',
+  paused: false,
+  finished: false,
+  cameraZoom: 1,
+  heli: newHeli(WORLD.pad.x, WORLD.pad.y + 3.2),
+  survivors: [
+    { x: WORLD.cliffLedge.x, y: WORLD.cliffLedge.y, state: 'waiting' },
+    { x: WORLD.gorgeRock.x, y: WORLD.gorgeRock.y, state: 'waiting' },
+  ],
+  deliveredAt: [],
+  events: [],
+};
+
+function legDetail(i) {
+  if (i < game.leg) return 'DONE';
+  if (i > game.leg) return '';
+  return ['HOISTING', 'ON CABLE', 'HOISTING', 'DECK'][i] || '';
 }
 
-function resize() {
-  const ratio = Math.min(2, window.devicePixelRatio || 1);
-  canvas.width = Math.round(window.innerWidth * ratio);
-  canvas.height = Math.round(window.innerHeight * ratio);
+function snapshot() {
+  const h = game.heli;
+  const hook = hookPos(h);
+  return {
+    leg: game.leg,
+    score: game.score,
+    finished: game.finished,
+    message: game.message,
+    heli: {
+      x: Math.round(h.x), y: Math.round(h.y),
+      vx: +h.vx.toFixed(2), vy: +h.vy.toFixed(2),
+      cable: +h.cable.toFixed(1), hooked: h.hooked,
+      fuel: Math.round(h.fuel), hull: Math.round(h.hull),
+      landed: h.landed,
+    },
+    hook: { x: Math.round(hook.x), y: Math.round(hook.y), swayDeg: +hook.swayDeg.toFixed(1) },
+    survivors: game.survivors.map((s) => s.state),
+    events: [...game.events],
+  };
 }
-window.addEventListener("resize", resize);
-resize();
 
-function restartSortie() {
-  plane = newPlane();
-  sortie = newSortie();
-  crates = [];
-  mode = "flying";
-  audio.start();
-  status.textContent = "Fire sortie restarted. Skim the three scoop gates.";
+function say(text) {
+  game.message = text;
+  statusEl.textContent = text;
 }
 
-const readControls = makeInput(canvas, {
-  dropCargo() {
-    if (mode !== "flying" || sortie.cratesAboard <= 0) return;
-    if (sortie.phase !== "cargo") {
-      sortie.message = "Hold the water until the fire lines";
-      sortie.messageUntil = sortie.elapsed + 4;
-      return;
+// Hook or release, the Space verb. Hooking needs the hook near a waiting
+// survivor with the swing damped; releasing pays out by sway and accuracy.
+function hookOrRelease() {
+  const h = game.heli;
+  const hook = hookPos(h);
+  if (!h.hooked) {
+    const target = game.survivors.find((s) => s.state === 'waiting');
+    if (!target) { say('No survivor waiting — head for the deck'); return false; }
+    const dist = Math.hypot(hook.x - target.x, hook.y - target.y);
+    if (dist > 18) { say(`Hook ${Math.round(dist)} m from survivor — lower and centre`); return false; }
+    if (hook.swayDeg > 26) { say('Too much swing — damp it before hooking'); return false; }
+    target.state = 'hooked';
+    h.hooked = true;
+    game.score += 400;
+    game.events.push('hooked');
+    audio.hook();
+    say('Hooked! Reel in smooth, mind the swing');
+    if (game.leg === 0) game.leg = 1;
+    else if (game.leg === 2) game.leg = 3;
+    return true;
+  }
+  const overDeck = Math.abs(hook.x - (WORLD.ship.x + 26 / 2.35)) < WORLD.ship.deckHalf
+    && hook.y < WORLD.ship.deckY + 26;
+  if (!overDeck) { say('Not over the deck — carry east to the ship'); return false; }
+  const target = game.survivors.find((s) => s.state === 'hooked');
+  target.state = 'delivered';
+  game.deliveredAt.push({ x: hook.x, y: WORLD.ship.deckY });
+  h.hooked = false;
+  const precision = Math.max(0, 240 - Math.abs(hook.x - WORLD.ship.x) * 2);
+  const calm = Math.max(0, 160 - hook.swayDeg * 7);
+  game.score += 600 + Math.round(precision + calm);
+  game.events.push('delivered');
+  audio.release();
+  audio.bell();
+  if (game.leg === 1) {
+    game.leg = 2;
+    say('Delivered. Second survivor is in the gorge, west');
+  } else {
+    say('Both aboard. Now land on the deck, slow and level');
+  }
+  return true;
+}
+
+function applyEvents(events) {
+  for (const e of events) {
+    game.events.push(e);
+    if (e === 'deck-landing' && game.leg === 3
+        && game.survivors.every((s) => s.state === 'delivered') && !game.finished) {
+      game.finished = true;
+      game.leg = 4;
+      game.score += 500 + Math.round(game.heli.fuel * 4) + Math.round(game.heli.hull * 3);
+      say('Sortie complete — both survivors home');
+      audio.bell();
+    } else if (e === 'hard-contact') {
+      say('Hard contact! Hull is complaining');
+      audio.alarm();
+    } else if (e === 'ditching') {
+      say('That is the sea — climb, climb');
+      audio.alarm();
+    } else if (e === 'fuel-out') {
+      say('Fuel gone — autorotate to a surface');
     }
-    sortie.cratesAboard--;
-    const heading = plane.headingDeg * Math.PI / 180;
-    crates.push({
-      x: plane.x, y: plane.y - 6, z: plane.z,
-      vx: Math.sin(heading) * plane.speed * 0.92,
-      vy: plane.verticalSpeed - 2,
-      vz: Math.cos(heading) * plane.speed * 0.92,
-      spin: 0,
-    });
-    sortie.message = "Crate away — watch the wind drift";
-    sortie.messageUntil = sortie.elapsed + 4;
-  },
-  toggleFlaps() {
-    plane.flaps = !plane.flaps;
-    sortie.message = plane.flaps ? "Flaps down — slower, more lift" : "Flaps up — clean wing";
-    sortie.messageUntil = sortie.elapsed + 3;
-  },
-  toggleCamera() { cameraView = cameraView === "chase" ? "cockpit" : "chase"; },
-  togglePause() {
-    if (mode === "flying") mode = "paused";
-    else if (mode === "paused") mode = "flying";
-  },
-  toggleMute() { audio.toggleMute(); },
-  restart() { if (mode !== "menu") restartSortie(); },
-  confirm() {
-    audio.start();
-    if (mode === "menu" || mode === "ended") restartSortie();
-  },
-});
-
-function update(dt) {
-  if (mode !== "flying" || shot) return;
-  time += dt;
-  sortie.elapsed += dt;
-  const before = { x: plane.x, y: plane.y, z: plane.z };
-  const ringScoreBefore = sortie.score;
-  const { lift } = stepFlight(plane, readControls(), dt);
-  checkRingCrossing(sortie, before, plane);
-  if (sortie.score > ringScoreBefore) audio.ringChime();
-  checkThermalClimb(sortie, plane, lift);
-  if (plane.stalled && time - stallHornAt > 1.1) {
-    stallHornAt = time;
-    audio.stallHorn();
   }
-  for (let i = crates.length - 1; i >= 0; i--) {
-    if (stepCargo(crates[i], dt)) {
-      audio.cargoThud();
-      scoreCargoDrop(sortie, crates[i]);
-      crates.splice(i, 1);
-    }
-  }
-  audio.update(plane);
-  if (plane.onGround) settleGroundContact();
-  if (plane.damage >= 100) endSortie(true);
 }
 
-function settleGroundContact() {
-  const landing = judgeLanding(plane);
-  if (sortie.phase === "landing" && landing.landed) {
-    finishSortie(sortie, plane, false);
-    mode = "ended";
-    audio.fanfare();
-    status.textContent = `Landed. ${sortie.grade}, score ${sortie.score}.`;
-    return;
+// Fixed-step simulation shared by the render loop, the playtest harness
+// and the shot presets, so all three see identical physics.
+function simulate(input, seconds) {
+  const dt = 1 / 60;
+  const steps = Math.round(seconds / dt);
+  for (let i = 0; i < steps; i++) {
+    game.t += dt;
+    applyEvents(stepHeli(game.heli, input, dt, game.t));
   }
-  if (plane.verticalSpeed < -9 || plane.speed > 78) {
-    endSortie(true);
-    return;
-  }
-  // A rough touch elsewhere: bounce, bend something, and fly on if she can.
-  plane.damage = Math.min(100, plane.damage + 26);
-  plane.y = terrainHeightAt(plane.x, plane.z) + 26;
-  plane.pitchDeg = 9;
-  plane.speed = Math.max(42, plane.speed * 0.82);
-  sortie.message = "Rough touch! Airframe bent — climb away gently";
-  sortie.messageUntil = sortie.elapsed + 5;
+  audio.update(game.heli.collective, input.reel);
+  return snapshot();
 }
 
-function endSortie(crashed) {
-  finishSortie(sortie, plane, crashed);
-  mode = "ended";
-  if (crashed) audio.crash();
-  status.textContent = `Sortie over. Score ${sortie.score}. Press Enter to fly again.`;
-}
-
-// A windsock by the strip and flags on the village green show the west
-// wind the water drift obeys, so the drift is readable before a drop.
-function paintWindSock(camera) {
-  const spots = [
-    { x: 90, z: 5150 },
-    { x: WORLD.village.x + 150, z: WORLD.village.z - 120 },
+// Shot presets: the four stills the dossier carries. Each parks the
+// helicopter dead-centre with a different leg, light and cable state.
+function loadShot(n) {
+  const h = game.heli;
+  game.finished = false;
+  game.events = [];
+  game.deliveredAt = [];
+  game.survivors = [
+    { x: WORLD.cliffLedge.x, y: WORLD.cliffLedge.y, state: 'waiting' },
+    { x: WORLD.gorgeRock.x, y: WORLD.gorgeRock.y, state: 'waiting' },
   ];
-  for (const spot of spots) {
-    const base = project(camera, plane, spot.x, terrainHeightAt(spot.x, spot.z), spot.z);
-    const top = project(camera, plane, spot.x, terrainHeightAt(spot.x, spot.z) + 34, spot.z);
-    if (!base || !top || top.scale < 0.08) continue;
-    ctx.strokeStyle = "#f6f1e7";
-    ctx.lineWidth = Math.max(1.4, top.scale * 2.4);
-    ctx.beginPath(); ctx.moveTo(base.x, base.y); ctx.lineTo(top.x, top.y); ctx.stroke();
-    const flutter = Math.sin(time * 6 + spot.z) * top.scale * 4;
-    ctx.fillStyle = "#e4572e";
-    ctx.beginPath();
-    ctx.moveTo(top.x, top.y);
-    ctx.lineTo(top.x + top.scale * 34, top.y + top.scale * 5 + flutter);
-    ctx.lineTo(top.x, top.y + top.scale * 11);
-    ctx.closePath();
-    ctx.fill();
+  Object.assign(h, newHeli(0, 0));
+  h.landed = false;
+  if (n === 1) {
+    game.leg = 0; game.t = 42; game.score = 0;
+    h.x = WORLD.cliffLedge.x + 6; h.y = WORLD.cliffLedge.y + 86;
+    h.cable = 54; h.collective = 0.66; h.fuel = 91;
+    h.load = { angle: 0.07, omega: 0 };
+    h.hooked = true;
+    game.survivors[0].state = 'hooked';
+    say('Steady… survivor coming up the cliff');
+  } else if (n === 2) {
+    game.leg = 1; game.t = 96; game.score = 1450;
+    h.x = 1185; h.y = 196; h.vx = 14; h.tilt = 0.17;
+    h.cable = 40; h.collective = 0.64; h.fuel = 78;
+    h.load = { angle: 0.31, omega: 0.02 };
+    h.hooked = true;
+    game.survivors[0].state = 'hooked';
+    say('Gorge crossing — swing is building');
+  } else if (n === 3) {
+    game.leg = 3; game.t = 171; game.score = 3980;
+    h.x = WORLD.ship.x - 34; h.y = WORLD.ship.deckY + 118;
+    h.cable = 84; h.collective = 0.63; h.fuel = 57;
+    h.load = { angle: -0.10, omega: 0 };
+    h.hooked = true;
+    game.survivors[0].state = 'delivered';
+    game.survivors[1].state = 'hooked';
+    game.deliveredAt = [{ x: WORLD.ship.x - 38, y: WORLD.ship.deckY }];
+    say('Deck crew ready — lower away');
+  } else {
+    game.leg = 3; game.t = 228; game.score = 5120;
+    h.x = WORLD.ship.x + 10; h.y = WORLD.ship.deckY + 82;
+    h.vy = -1.6; h.cable = 4; h.collective = 0.58; h.fuel = 44;
+    h.load = { angle: 0.03, omega: 0 };
+    game.survivors[0].state = 'delivered';
+    game.survivors[1].state = 'delivered';
+    game.deliveredAt = [
+      { x: WORLD.ship.x - 44, y: WORLD.ship.deckY },
+      { x: WORLD.ship.x + 52, y: WORLD.ship.deckY },
+    ];
+    say('Deck clear — come down slow and level');
   }
+  h.wind = windAt(h.x, game.t);
+  h.ias = Math.hypot(h.vx, h.vy) * 1.944;
+  h.vsi = h.vy;
+  return snapshot();
 }
 
-// The water drop: a widening blue cascade of droplets falling from the
-// belly tank toward the fire line, drifting with the west wind.
-function paintFallingCrates(camera) {
-  for (const drop of crates) {
-    const p = project(camera, plane, drop.x, drop.y, drop.z);
-    if (!p) continue;
-    const s = Math.min(36, Math.max(9, 34 * p.scale));
-    for (let i = 0; i < 42; i++) {
-      const a = (i * 2.399) % (Math.PI * 2);
-      const r = ((i * 37) % 10) / 10;
-      const dx = Math.cos(a) * r * s * 1.5 + r * s * 0.5;
-      const dy = Math.sin(a) * r * s * 0.55 + r * s * 1.1;
-      ctx.fillStyle = i % 3 ? "rgba(84,178,224,0.85)" : "rgba(190,232,250,0.9)";
-      ctx.beginPath();
-      ctx.ellipse(p.x + dx, p.y + dy, Math.max(1, s * 0.07), Math.max(2.4, s * 0.26), 0.35, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.fillStyle = "rgba(46,134,171,0.55)";
-    ctx.beginPath();
-    ctx.ellipse(p.x + s * 0.3, p.y + s * 0.7, s * 1.25, s * 0.5, 0.2, 0, Math.PI * 2);
-    ctx.fill();
-  }
-}
-
-function paintMenu(camera) {
-  ctx.save();
-  ctx.fillStyle = "rgba(11,22,38,0.45)";
-  ctx.fillRect(0, 0, camera.width, camera.height);
-  const panelW = Math.min(760, camera.width - 60);
-  const x = camera.width / 2 - panelW / 2;
-  const y = camera.height * 0.16;
-  ctx.fillStyle = "rgba(246,241,231,0.96)";
-  roundRect(ctx, x, y, panelW, 430, 22);
-  ctx.fill();
-  ctx.fillStyle = "#b3401f";
-  ctx.textAlign = "center";
-  ctx.font = "900 58px Georgia, serif";
-  ctx.fillText("FIRELINE SCOOPER", camera.width / 2, y + 82);
-  ctx.fillStyle = "#3c3226";
-  ctx.font = "600 21px system-ui, sans-serif";
-  ctx.fillText("One dawn sortie over the Lumen Canyon", camera.width / 2, y + 120);
-  ctx.font = "500 19.5px system-ui, sans-serif";
-  const lines = [
-    "Skim three scoop gates over the river, then circle in the smoke",
-    "column to 900 m and save fuel. Drop two tanks of water on the fire",
-    "pads — the west wind will carry them — and land on runway 36,",
-    "slow and gentle, before the tank or the airframe gives out.",
-    "",
-    "↑↓ pitch · ←→ bank · Shift/Ctrl throttle · drag mouse to steer",
-    "Space drop crate · F flaps · C cockpit · P pause · M mute",
-  ];
-  lines.forEach((line, i) => ctx.fillText(line, camera.width / 2, y + 172 + i * 30));
-  ctx.fillStyle = "#e4572e";
-  roundRect(ctx, camera.width / 2 - 150, y + 356, 300, 52, 26);
-  ctx.fill();
-  ctx.fillStyle = "#ffffff";
-  ctx.font = "800 22px system-ui, sans-serif";
-  ctx.fillText("▶  TAKE OFF", camera.width / 2, y + 390);
-  ctx.restore();
-}
-
-function paintEnded(camera) {
-  ctx.save();
-  ctx.fillStyle = "rgba(11,22,38,0.5)";
-  ctx.fillRect(0, 0, camera.width, camera.height);
-  const panelW = Math.min(640, camera.width - 60);
-  const x = camera.width / 2 - panelW / 2;
-  const y = camera.height * 0.24;
-  ctx.fillStyle = "rgba(246,241,231,0.97)";
-  roundRect(ctx, x, y, panelW, 330, 22);
-  ctx.fill();
-  ctx.textAlign = "center";
-  ctx.fillStyle = sortie.grade === "Scooper lost" ? "#b3241f" : "#b3401f";
-  ctx.font = "900 46px Georgia, serif";
-  ctx.fillText(sortie.grade.toUpperCase(), camera.width / 2, y + 76);
-  ctx.fillStyle = "#3c3226";
-  ctx.font = "600 21px system-ui, sans-serif";
-  const mins = Math.floor(sortie.elapsed / 60);
-  const secs = String(Math.floor(sortie.elapsed % 60)).padStart(2, "0");
-  const lines = [
-    `Score ${sortie.score} · scoop gates ${sortie.ringsThreaded}/3 · fires doused ${sortie.cratesDelivered}/2`,
-    `Fuel left ${Math.round(plane.fuel)}% · airframe ${100 - Math.round(plane.damage)}% · ${mins}:${secs}`,
-    sortie.grade === "Scooper lost"
-      ? "The canyon keeps the mail this time. Fly her gentler."
-      : "The village has its mail. The valley is yours, courier.",
-  ];
-  lines.forEach((line, i) => ctx.fillText(line, camera.width / 2, y + 132 + i * 36));
-  ctx.fillStyle = "#e4572e";
-  roundRect(ctx, camera.width / 2 - 170, y + 248, 340, 52, 26);
-  ctx.fill();
-  ctx.fillStyle = "#ffffff";
-  ctx.font = "800 21px system-ui, sans-serif";
-  ctx.fillText("↻  FLY THE FIRE SORTIE AGAIN", camera.width / 2, y + 282);
-  ctx.restore();
+function palette() {
+  return PALETTES[LEG_DEFS[Math.min(game.leg, 3)].palette];
 }
 
 function render() {
-  const camera = makeCamera(canvas.width, canvas.height);
-  ctx.globalAlpha = 1;
-  paintSky(ctx, camera, plane, time);
-  paintGround(ctx, camera, plane);
-  for (const thermal of WORLD.thermals) paintThermal(ctx, camera, plane, thermal, time);
-  paintScenery(ctx, camera, plane, scenery, time);
-  WORLD.rings.forEach((ring, i) => {
-    const state = i < sortie.ringsThreaded ? "done" : i === sortie.ringsThreaded && sortie.phase === "rings" ? "next" : "waiting";
-    paintRing(ctx, camera, plane, ring, state, time);
-  });
-  paintWindSock(camera);
-  paintFallingCrates(camera);
-  if (cameraView === "cockpit" && !shot) paintCockpitFrame(ctx, camera, plane, time);
-  else paintAircraft(ctx, camera, plane, time, sortie.cratesAboard);
-  paintHud(ctx, camera, plane, sortie, currentObjective(sortie), time);
-  if (mode === "menu") paintMenu(camera);
-  if (mode === "ended") paintEnded(camera);
-  if (mode === "paused") {
-    ctx.fillStyle = "rgba(11,22,38,0.55)";
-    ctx.fillRect(0, 0, camera.width, camera.height);
-    ctx.fillStyle = "#ffffff";
-    ctx.font = "800 44px system-ui, sans-serif";
-    ctx.textAlign = "center";
-    ctx.fillText("PAUSED — P to fly on", camera.width / 2, camera.height / 2);
+  const W = canvas.width;
+  const H = canvas.height;
+  const sceneW = W - BOARD_W;
+  const h = game.heli;
+  const scale = 2.35 * game.cameraZoom;
+  const view = {
+    w: sceneW, h: H, cx: sceneW / 2, cy: H * 0.44,
+    camX: h.x, camY: h.y, scale,
+    sx(x) { return this.cx + (x - this.camX) * this.scale; },
+    sy(y) { return this.cy - (y - this.camY) * this.scale; },
+  };
+  const pal = palette();
+  const storm = game.leg >= 3;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, 0, sceneW, H);
+  ctx.clip();
+  drawSky(ctx, sceneW, H, pal, h.x, game.t, storm);
+  drawCoast(ctx, view, pal, game.t);
+  drawShip(ctx, view, pal, game.t);
+
+  // Waiting survivors wave from their perch; delivered ones rest on deck.
+  for (const s of game.survivors) {
+    if (s.state !== 'waiting') continue;
+    const sx = view.sx(s.x);
+    const sy = view.sy(s.y);
+    drawStretcher(ctx, sx - 26, sy - 4, 0, 0.8);
+    drawFigure(ctx, sx + 22, sy + 2, 1.15, '#f2f5f8', '#ff7a1a');
   }
+  for (const d of game.deliveredAt) {
+    drawStretcher(ctx, view.sx(d.x), view.sy(d.y) - 6, 0, 0.85);
+  }
+
+  // Cable and load first, helicopter over the top of its own winch arm.
+  const hook = hookPos(h);
+  const hookSx = view.sx(hook.x);
+  const hookSy = view.sy(hook.y);
+  const armX = view.cx + h.heading * -26;
+  const armY = view.cy - 2;
+  if (h.cable > 5 || h.hooked) {
+    drawCable(ctx, armX, armY, hookSx, hookSy, h.hooked);
+    if (h.hooked) drawStretcher(ctx, hookSx, hookSy + 26, hook.angle, 1.05);
+  }
+  drawHeli(ctx, view.cx, view.cy, h, game.t, storm);
+
+  // Target tag over the active objective.
+  const target = h.hooked || game.leg >= 3
+    ? { x: WORLD.ship.x + 12, y: WORLD.ship.deckY + 8, label: 'RESCUE SHIP DECK' }
+    : game.survivors.find((s) => s.state === 'waiting');
+  if (target && !game.finished) {
+    const label = target.label
+      || (game.leg === 0 ? 'SURVIVOR — CLIFF LEDGE' : 'SURVIVOR — GORGE ROCK');
+    const rawX = view.sx(target.x);
+    const dist = Math.round(Math.abs(target.x - h.x));
+    if (rawX > 40 && rawX < sceneW - 40) {
+      // Objective in frame: tag it directly, unless it sits under the
+      // helicopter itself (deck landing), where the tag would hide it.
+      if (dist > 70) {
+        drawTargetTag(ctx, rawX, clamp(view.sy(target.y) - 26, 64, H - 60), label);
+      }
+    } else {
+      // Objective off frame: edge tag with range, pointing the way east
+      // or west so the still shows the sortie has somewhere to go.
+      const east = target.x > h.x;
+      drawTargetTag(ctx, east ? sceneW - 118 : 118, 86,
+        `${east ? '' : '◀ '}${label} ${dist} m${east ? ' ▶' : ''}`);
+    }
+  }
+  ctx.restore();
+
+  const legs = LEG_DEFS.map((d, i) => ({
+    label: d.label,
+    state: i < game.leg ? 'done' : i === game.leg ? 'active' : 'todo',
+    detail: legDetail(i),
+  }));
+  drawBoard(ctx, sceneW, BOARD_W, H, pal, {
+    legs,
+    message: game.message,
+    alt: Math.max(0, h.y - surfaceY(h.x)),
+    ias: h.ias,
+    cable: h.cable,
+    sway: hook.swayDeg,
+    windKt: h.wind * 1.944,
+    vsi: h.vsi,
+    fuel: h.fuel,
+    hull: h.hull,
+    score: game.score,
+    clock: `T+${Math.floor(game.t / 60)}:${String(Math.floor(game.t % 60)).padStart(2, '0')}`,
+  });
 }
 
-function frame(stamp) {
-  const dt = Math.min(0.05, (stamp - lastStamp) / 1000);
-  lastStamp = stamp;
-  update(dt);
+// Input: arrows fly, W/S winch, Space hooks, drag steers for touch.
+const keys = new Set();
+let drag = null;
+addEventListener('keydown', (e) => {
+  audio.ensure();
+  if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
+  if (e.code === 'Space' && !e.repeat) hookOrRelease();
+  if (e.code === 'KeyP' && !e.repeat) game.paused = !game.paused;
+  if (e.code === 'KeyM' && !e.repeat) audio.toggleMute();
+  if (e.code === 'KeyC' && !e.repeat) game.cameraZoom = game.cameraZoom === 1 ? 1.45 : 1;
+  if (e.code === 'KeyR' && !e.repeat) restart();
+  keys.add(e.code);
+});
+addEventListener('keyup', (e) => keys.delete(e.code));
+canvas.addEventListener('pointerdown', (e) => { audio.ensure(); drag = { x: e.clientX, y: e.clientY }; });
+addEventListener('pointermove', (e) => { if (drag) { drag.dx = e.clientX - drag.x; drag.dy = e.clientY - drag.y; } });
+addEventListener('pointerup', () => { drag = null; });
+
+function readInput() {
+  const input = { cyclic: 0, collective: 0, reel: 0, pedal: 0 };
+  if (keys.has('ArrowRight')) input.cyclic += 1;
+  if (keys.has('ArrowLeft')) input.cyclic -= 1;
+  if (keys.has('ArrowUp')) input.collective += 1;
+  if (keys.has('ArrowDown')) input.collective -= 1;
+  if (keys.has('KeyS')) input.reel += 1;
+  if (keys.has('KeyW')) input.reel -= 1;
+  if (keys.has('KeyD')) input.pedal += 1;
+  if (keys.has('KeyA')) input.pedal -= 1;
+  if (drag && drag.dx) {
+    input.cyclic = clamp(drag.dx / 90, -1, 1);
+    input.collective = clamp(-drag.dy / 90, -1, 1);
+  }
+  return input;
+}
+
+function restart() {
+  game.leg = 0;
+  game.score = 0;
+  game.t = 0;
+  game.finished = false;
+  game.events = [];
+  game.deliveredAt = [];
+  game.heli = newHeli(WORLD.pad.x, WORLD.pad.y + 3.2);
+  game.survivors = [
+    { x: WORLD.cliffLedge.x, y: WORLD.cliffLedge.y, state: 'waiting' },
+    { x: WORLD.gorgeRock.x, y: WORLD.gorgeRock.y, state: 'waiting' },
+  ];
+  say('Lift off the pad — cliff ledge is east');
+}
+
+function resize() {
+  canvas.width = innerWidth;
+  canvas.height = innerHeight;
+  render();
+}
+addEventListener('resize', resize);
+
+// Boot: a ?shot=N preset for the dossier stills, else the pad at dawn.
+const shotParam = new URLSearchParams(location.search).get('shot');
+if (shotParam) loadShot(Number(shotParam));
+canvas.width = innerWidth;
+canvas.height = innerHeight;
+render();
+
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  if (!game.paused && !shotParam) simulate(readInput(), dt);
   render();
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
 
-// A small handle for automated playtests: read state, step the model with
-// scripted controls, and jump between the screenshot scenes.
-window.__emberwing = {
-  snapshot() {
-    return {
-      mode,
-      plane: { ...plane },
-      sortie: { ...sortie },
-      crates: crates.length,
-      objective: currentObjective(sortie),
-    };
+// Playtest and screenshot harness surface.
+window.__winch = {
+  snapshot,
+  loadShot,
+  hook: hookOrRelease,
+  step(input = {}, seconds = 1) {
+    return simulate({ cyclic: 0, collective: 0, reel: 0, pedal: 0, ...input }, seconds);
   },
-  step(controls, seconds) {
-    const wasShot = shot;
-    void wasShot;
-    const steps = Math.round(seconds * 60);
-    for (let i = 0; i < steps; i++) {
-      const before = { x: plane.x, y: plane.y, z: plane.z };
-      sortie.elapsed += 1 / 60;
-      const { lift } = stepFlight(plane, controls, 1 / 60);
-      checkRingCrossing(sortie, before, plane);
-      checkThermalClimb(sortie, plane, lift);
-    }
-    return this.snapshot();
-  },
-  loadShot(name) {
-    applyShot(name, plane, sortie, crates);
-    mode = "flying";
-    render();
-    return this.snapshot();
-  },
-  drop() {
-    const heading = plane.headingDeg * Math.PI / 180;
-    if (sortie.cratesAboard > 0) {
-      sortie.cratesAboard--;
-      crates.push({
-        x: plane.x, y: plane.y - 6, z: plane.z,
-        vx: Math.sin(heading) * plane.speed * 0.92,
-        vy: plane.verticalSpeed - 2,
-        vz: Math.cos(heading) * plane.speed * 0.92,
-        spin: 0,
-      });
-    }
-    for (let i = 0; i < 60 * 30 && crates.length; i++) {
-      if (stepCargo(crates[0], 1 / 60)) {
-        scoreCargoDrop(sortie, crates[0]);
-        crates.shift();
-      }
-    }
-    return this.snapshot();
-  },
-  land() {
-    settleGroundContact();
-    return this.snapshot();
-  },
+  groundY,
 };

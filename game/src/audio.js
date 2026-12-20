@@ -1,77 +1,80 @@
-// Synthesised sound: a puttering engine whose pitch follows the throttle,
-// wind that rises with airspeed, a chime for a threaded ring, a thud for
-// cargo, and a stall horn. No audio files, everything is oscillators.
+// Small WebAudio layer: rotor wash, winch whine, hook clunk, deck bell.
+// Everything is synthesized; no samples, no network. Starts on first input
+// so the page stays silent (and error-free) in headless screenshot runs.
 
-export function makeAudio() {
-  let ctx = null;
-  let engine = null;
-  let engineGain = null;
-  let windGain = null;
-  let muted = false;
+export class RescueAudio {
+  constructor() {
+    this.ctx = null;
+    this.muted = false;
+    this.rotorGain = null;
+    this.winchOsc = null;
+    this.winchGain = null;
+  }
 
-  function start() {
-    if (ctx) { ctx.resume(); return; }
+  ensure() {
+    if (this.ctx || typeof AudioContext === 'undefined') return;
     try {
-      ctx = new (window.AudioContext || window.webkitAudioContext)();
-    } catch { return; }
-    engine = ctx.createOscillator();
-    engine.type = "sawtooth";
-    const filter = ctx.createBiquadFilter();
-    filter.type = "lowpass";
-    filter.frequency.value = 420;
-    engineGain = ctx.createGain();
-    engineGain.gain.value = 0.0;
-    engine.connect(filter).connect(engineGain).connect(ctx.destination);
-    engine.start();
-    const noise = ctx.createBufferSource();
-    const buffer = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
-    noise.buffer = buffer;
-    noise.loop = true;
-    const windFilter = ctx.createBiquadFilter();
-    windFilter.type = "bandpass";
-    windFilter.frequency.value = 700;
-    windGain = ctx.createGain();
-    windGain.gain.value = 0.0;
-    noise.connect(windFilter).connect(windGain).connect(ctx.destination);
-    noise.start();
+      this.ctx = new AudioContext();
+      const ctx = this.ctx;
+      // Rotor wash: looped filtered noise, gain follows collective.
+      const len = ctx.sampleRate * 2;
+      const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      let last = 0;
+      for (let i = 0; i < len; i++) {
+        const white = Math.random() * 2 - 1;
+        last = (last + 0.04 * white) / 1.04;
+        data[i] = last * 3.2;
+      }
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+      src.loop = true;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = 420;
+      this.rotorGain = ctx.createGain();
+      this.rotorGain.gain.value = 0;
+      src.connect(filter).connect(this.rotorGain).connect(ctx.destination);
+      src.start();
+      // Winch motor: a soft triangle whine while the cable moves.
+      this.winchOsc = ctx.createOscillator();
+      this.winchOsc.type = 'triangle';
+      this.winchOsc.frequency.value = 310;
+      this.winchGain = ctx.createGain();
+      this.winchGain.gain.value = 0;
+      this.winchOsc.connect(this.winchGain).connect(ctx.destination);
+      this.winchOsc.start();
+    } catch {
+      this.ctx = null;
+    }
   }
 
-  function update(plane) {
-    if (!ctx || muted) return;
-    engine.frequency.value = 52 + plane.throttle * 74;
-    engineGain.gain.value = 0.028 + plane.throttle * 0.05;
-    windGain.gain.value = Math.min(0.09, plane.speed / 1400);
+  update(collective, reelRate) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const base = this.muted ? 0 : 0.05 + collective * 0.16;
+    this.rotorGain.gain.setTargetAtTime(base, t, 0.12);
+    this.winchGain.gain.setTargetAtTime(this.muted || reelRate === 0 ? 0 : 0.028, t, 0.06);
+    this.winchOsc.frequency.setTargetAtTime(reelRate > 0 ? 260 : 380, t, 0.06);
   }
 
-  function tone(freq, seconds, type = "sine", volume = 0.12, delay = 0) {
-    if (!ctx || muted) return;
+  blip(freq, dur = 0.14, gain = 0.09) {
+    if (!this.ctx || this.muted) return;
+    const ctx = this.ctx;
     const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    const at = ctx.currentTime + delay;
-    osc.type = type;
+    const g = ctx.createGain();
+    osc.type = 'sine';
     osc.frequency.value = freq;
-    gain.gain.setValueAtTime(volume, at);
-    gain.gain.exponentialRampToValueAtTime(0.001, at + seconds);
-    osc.connect(gain).connect(ctx.destination);
-    osc.start(at);
-    osc.stop(at + seconds);
+    g.gain.setValueAtTime(gain, ctx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + dur);
+    osc.connect(g).connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + dur + 0.02);
   }
 
-  return {
-    start,
-    update,
-    ringChime() { tone(880, 0.35); tone(1318, 0.5, "sine", 0.1, 0.09); },
-    cargoThud() { tone(96, 0.4, "triangle", 0.2); },
-    stallHorn() { tone(392, 0.22, "square", 0.05); },
-    fanfare() { [523, 659, 784, 1046].forEach((f, i) => tone(f, 0.55, "triangle", 0.12, i * 0.14)); },
-    crash() { tone(64, 0.9, "sawtooth", 0.2); tone(48, 1.2, "triangle", 0.18, 0.1); },
-    toggleMute() {
-      muted = !muted;
-      if (engineGain) engineGain.gain.value = 0;
-      if (windGain) windGain.gain.value = 0;
-      return muted;
-    },
-  };
+  hook() { this.blip(190, 0.18, 0.14); this.blip(1240, 0.09, 0.05); }
+  release() { this.blip(880, 0.16, 0.08); }
+  bell() { this.blip(1560, 0.5, 0.07); setTimeout(() => this.blip(1560, 0.5, 0.07), 240); }
+  alarm() { this.blip(660, 0.12, 0.08); }
+  toggleMute() { this.muted = !this.muted; return this.muted; }
 }
